@@ -42,6 +42,6 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DeshiMurgiFarm-APK
+          name: DeshiMurgiFarm-v1.8.0-APK
           path: android-project/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
