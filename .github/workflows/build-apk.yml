@@ -52,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "$APK_SIGNING_KEY_BASE64" ]]; then
-            echo "::error::Set APK_SIGNING_KEY_BASE64 to the original debug keystore (or a permanent new debug keystore after backing up existing app data)."
+            echo "::error::Add the supplied permanent key as repository Actions secret APK_SIGNING_KEY_BASE64. Never generate a replacement key on each build."
             exit 1
           fi
           mkdir -p "$HOME/.android"
@@ -64,10 +64,16 @@ jobs:
         working-directory: android-project
         run: gradle assembleDebug --no-daemon
 
+      - name: Verify APK signing certificate
+        run: |
+          set -euo pipefail
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$apksigner" verify --print-certs android-project/app/build/outputs/apk/debug/app-debug.apk
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DeshiMurgiFarm-v2.0.7-APK
+          name: DeshiMurgiFarm-v2.0.8-APK
           path: android-project/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
