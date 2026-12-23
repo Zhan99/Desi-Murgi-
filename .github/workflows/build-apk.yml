@@ -56,6 +56,7 @@ jobs:
           node tests/recovery.cjs
           node tests/antibiotic.cjs
           node tests/batches.cjs
+          node tests/daily.cjs
           gradle assemblePlus --no-daemon
 
       - name: Sign release and verify update identity
