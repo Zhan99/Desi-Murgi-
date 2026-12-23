@@ -1,9 +1,13 @@
-name: Build Deshi Murgi Android APK
+name: Build and test Deshi Murgi Plus
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   build-apk:
@@ -48,7 +52,7 @@ jobs:
 
       - name: Build unsigned release
         working-directory: android-project
-        run: gradle assembleRelease assemblePlus --no-daemon
+        run: gradle assemblePlus --no-daemon
 
       - name: Sign release and verify update identity
         env:
@@ -74,27 +78,72 @@ jobs:
             grep '^package:' badging.txt
             grep -Fq "package: name='$package' " badging.txt
             code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" badging.txt)
-            [[ "$code" -ge 41 ]]
+            [[ "$code" -ge 42 ]]
             version=$(sed -n "s/^package: .*versionName='\([0-9.]*\)'.*/\1/p" badging.txt)
             test -n "$version"
             echo "APP_VERSION=$version" >> "$GITHUB_ENV"
   
           }
-          sign_variant release DeshiMurgiFarm.apk com.deshimurgi.farm
           sign_variant plus DeshiMurgiPlus.apk com.deshimurgi.farm.plus
 
-      - name: Upload Plus for side-by-side migration
+      - name: Find previous Plus release and legacy install for compatibility test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" > artifacts.json
+          previous=$(jq -r '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main" and (.name|startswith("DeshiMurgiPlus-v")))] | first | .id // empty' artifacts.json)
+          legacy=$(jq -r '.artifacts[] | select(.id == 17651346760 and .expired == false) | .id' artifacts.json)
+          download() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1/zip" > "$2.zip"
+            unzip -p "$2.zip" '*.apk' > "$2.apk"
+          }
+          if [[ -n "$legacy" ]]; then download "$legacy" legacy; fi
+          if [[ -n "$previous" ]]; then
+            echo "Previous Plus artifact $previous"
+            download "$previous" previous
+            tools=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+            "$tools/aapt" dump badging previous.apk > previous.txt
+            grep '^package:' previous.txt
+            old=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" previous.txt)
+            new=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" badging.txt)
+            test -n "$old" && test "$new" -ge "$old" || exit 1
+          fi
+
+      - name: Test side-by-side installation and Plus update on Android
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          image="system-images;android-30;default;x86_64"
+          sdkmanager "emulator" "$image" > sdk.log
+          echo no | avdmanager create avd -n farmtest -k "$image" --force
+          sudo chgrp "$(id -gn)" /dev/kvm && sudo chmod g+rw /dev/kvm
+          emulator -avd farmtest -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          pid=$!
+          trap 'tail -20 emulator.log; kill "$pid" || true' EXIT
+          timeout 150 adb wait-for-device
+          for i in {1..90}; do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 2
+          done
+          adb shell input keyevent 82
+          if [[ -f legacy.apk ]]; then
+            adb install legacy.apk
+            adb shell dumpsys package com.deshimurgi.farm | grep 'versionName='
+          fi
+          if [[ -f previous.apk ]]; then adb install previous.apk; fi
+          adb install -r DeshiMurgiPlus.apk
+          adb shell dumpsys package com.deshimurgi.farm.plus | grep -F "versionName=$APP_VERSION"
+          adb shell am start -W -n com.deshimurgi.farm.plus/com.deshimurgi.farm.MainActivity
+          sleep 5
+          adb shell pidof com.deshimurgi.farm.plus
+          if [[ -f legacy.apk ]]; then adb shell pm path com.deshimurgi.farm | grep '^package:'; fi
+
+      - name: Upload verified Plus installer
         uses: actions/upload-artifact@v4
         with:
           name: DeshiMurgiPlus-v${{ env.APP_VERSION }}-APK
           path: DeshiMurgiPlus.apk
           if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload verified APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: DeshiMurgiFarm-v${{ env.APP_VERSION }}-APK
-          path: DeshiMurgiFarm.apk
-          if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
