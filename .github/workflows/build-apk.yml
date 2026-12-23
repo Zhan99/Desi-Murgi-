@@ -117,12 +117,23 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           image="system-images;android-30;default;x86_64"
           sdkmanager "emulator" "$image" > sdk.log
-          echo no | avdmanager create avd -n farmtest -k "$image" --force
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avd="$ANDROID_AVD_HOME/farmtest.avd"
+          echo no | avdmanager create avd -n farmtest -k "$image" --force -p "$avd" --device pixel
+          test -s "$avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-30\n' "$avd" > "$ANDROID_AVD_HOME/farmtest.ini"
+          emulator -list-avds
+          adb start-server
           sudo chgrp "$(id -gn)" /dev/kvm && sudo chmod g+rw /dev/kvm
           emulator -avd farmtest -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
           pid=$!
           trap 'tail -20 emulator.log; kill "$pid" || true' EXIT
-          timeout 150 adb wait-for-device
+          sleep 4
+          kill -0 "$pid"
+          timeout 120 adb wait-for-device
           for i in {1..90}; do
             if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
             sleep 2
