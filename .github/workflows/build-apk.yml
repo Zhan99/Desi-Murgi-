@@ -52,7 +52,9 @@ jobs:
 
       - name: Build unsigned release
         working-directory: android-project
-        run: gradle assemblePlus --no-daemon
+        run: |
+          node tests/recovery.cjs
+          gradle assemblePlus --no-daemon
 
       - name: Sign release and verify update identity
         env:
@@ -143,12 +145,16 @@ jobs:
             adb install legacy.apk
             adb shell dumpsys package com.deshimurgi.farm | grep 'versionName='
           fi
-          if [[ -f previous.apk ]]; then adb install previous.apk; fi
+          if [[ -f previous.apk ]]; then
+            adb install previous.apk
+            python3 android-project/tests/upgrade.py seed
+          fi
           adb install -r DeshiMurgiPlus.apk
           adb shell dumpsys package com.deshimurgi.farm.plus | grep -F "versionName=$APP_VERSION"
           adb shell am start -W -n com.deshimurgi.farm.plus/com.deshimurgi.farm.MainActivity
           sleep 5
           adb shell pidof com.deshimurgi.farm.plus
+          if [[ -f previous.apk ]]; then python3 android-project/tests/upgrade.py verify; fi
           if [[ -f legacy.apk ]]; then adb shell pm path com.deshimurgi.farm | grep '^package:'; fi
 
       - name: Upload verified Plus installer
