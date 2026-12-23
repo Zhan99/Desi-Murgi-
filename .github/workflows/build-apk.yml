@@ -96,7 +96,10 @@ jobs:
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" > artifacts.json
-          previous=$(jq -r '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main" and (.name|startswith("DeshiMurgiPlus-v")))] | first | .id // empty' artifacts.json)
+          previous=$(jq -r --arg current "DeshiMurgiPlus-v$APP_VERSION-APK" '
+            [.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main"
+              and (.name|startswith("DeshiMurgiPlus-v")) and .name != $current)]
+            | max_by(.created_at) | .id // empty' artifacts.json)
           legacy=$(jq -r '.artifacts[] | select(.id == 17651346760 and .expired == false) | .id' artifacts.json)
           download() {
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1/zip" > "$2.zip"
