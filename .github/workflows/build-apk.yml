@@ -46,34 +46,42 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Restore permanent APK signing key
+      - name: Build unsigned release
+        working-directory: android-project
+        run: gradle assembleRelease --no-daemon
+
+      - name: Sign release and verify update identity
         env:
           APK_SIGNING_KEY_BASE64: ${{ secrets.APK_SIGNING_KEY_BASE64 }}
         run: |
           set -euo pipefail
-          if [[ -z "$APK_SIGNING_KEY_BASE64" ]]; then
-            echo "::error::Add the supplied permanent key as repository Actions secret APK_SIGNING_KEY_BASE64. Never generate a replacement key on each build."
-            exit 1
-          fi
-          mkdir -p "$HOME/.android"
-          printf '%s' "$APK_SIGNING_KEY_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
-          chmod 600 "$HOME/.android/debug.keystore"
-          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey
+          : "${APK_SIGNING_KEY_BASE64:?Missing permanent signing key}"
+          key=$(mktemp "$RUNNER_TEMP/farm.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$APK_SIGNING_KEY_BASE64" | base64 --decode > "$key"
+          unset APK_SIGNING_KEY_BASE64
+          tools=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          apk=DeshiMurgiFarm.apk
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android --out "$apk" \
+            android-project/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$tools/apksigner" verify --print-certs "$apk" | tee certificates.txt
+          expected=479a29719c6c010b64daa09e576547d91397ba340654306066f3ee9c0dc6ff83
+          actual=$(awk '/certificate SHA-256 digest:/ {print $NF}' certificates.txt | sort -u)
+          [[ "$actual" == "$expected" ]] || { echo "::error::Unexpected signing certificate"; exit 1; }
+          "$tools/aapt" dump badging "$apk" > badging.txt
+          grep '^package:' badging.txt
+          grep -q "^package: name='com\.deshimurgi\.farm' " badging.txt
+          code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" badging.txt)
+          [[ "$code" -ge 40 ]]
+          version=$(sed -n "s/^package: .*versionName='\([0-9.]*\)'.*/\1/p" badging.txt)
+          test -n "$version"
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
 
-      - name: Build Debug APK
-        working-directory: android-project
-        run: gradle assembleDebug --no-daemon
-
-      - name: Verify APK signing certificate
-        run: |
-          set -euo pipefail
-          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-          "$apksigner" verify --print-certs android-project/app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Upload APK Artifact
+      - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
-          name: DeshiMurgiFarm-v2.0.9-APK
-          path: android-project/app/build/outputs/apk/debug/app-debug.apk
+          name: DeshiMurgiFarm-v${{ env.APP_VERSION }}-APK
+          path: DeshiMurgiFarm.apk
           if-no-files-found: error
           retention-days: 30
