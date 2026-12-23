@@ -46,6 +46,20 @@ jobs:
         with:
           gradle-version: '8.5'
 
+      - name: Restore permanent APK signing key
+        env:
+          APK_SIGNING_KEY_BASE64: ${{ secrets.APK_SIGNING_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$APK_SIGNING_KEY_BASE64" ]]; then
+            echo "::error::Set APK_SIGNING_KEY_BASE64 to the original debug keystore (or a permanent new debug keystore after backing up existing app data)."
+            exit 1
+          fi
+          mkdir -p "$HOME/.android"
+          printf '%s' "$APK_SIGNING_KEY_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey
+
       - name: Build Debug APK
         working-directory: android-project
         run: gradle assembleDebug --no-daemon
@@ -53,7 +67,7 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DeshiMurgiFarm-v2.0.4-APK
+          name: DeshiMurgiFarm-v2.0.7-APK
           path: android-project/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
